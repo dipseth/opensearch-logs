@@ -1,0 +1,32 @@
+name: Incident Triage
+description: Broad production investigation — error patterns, service health, latency, then sample errors from top offenders.
+
+defaults:
+  env: production
+  hours: 1
+  limit: 20
+
+steps:
+  patterns:
+    type: pattern-count
+    description: Scan all known incident patterns
+
+  errors:
+    type: errors
+    description: Error breakdown by status, service, and endpoint
+
+  services:
+    type: services
+    description: Per-service health table
+
+  latency:
+    type: latency
+    description: Overall and per-service latency percentiles
+
+  error_samples:
+    type: search
+    description: Recent error log samples
+    depends_on: [errors]
+    args:
+      level: ERROR
+      limit: 10

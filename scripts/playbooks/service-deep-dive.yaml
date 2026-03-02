@@ -1,0 +1,42 @@
+name: Service Deep Dive
+description: Focused investigation of a single service — requires --service flag.
+
+defaults:
+  env: production
+  hours: 2
+  limit: 20
+
+steps:
+  overview:
+    type: count
+    description: Total log volume for this service
+
+  errors:
+    type: errors
+    description: Error breakdown for this service
+
+  latency:
+    type: latency
+    description: Latency percentiles for this service
+
+  error_timeline:
+    type: timeline
+    description: Chronological error events
+    depends_on: [errors]
+    args:
+      level: ERROR
+      limit: 30
+
+  recent_500s:
+    type: search
+    description: Recent 500 errors
+    depends_on: [errors]
+    args:
+      status: "5xx"
+      limit: 10
+
+  histogram:
+    type: histogram
+    description: Request volume over time
+    args:
+      interval: 15m

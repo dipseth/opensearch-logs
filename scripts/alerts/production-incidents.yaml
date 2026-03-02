@@ -1,0 +1,280 @@
+name: production-incidents
+description: >
+  Core production incident monitors tuned to actual error baselines.
+  Thresholds set above normal noise floors to avoid alert fatigue.
+
+destination:
+  name: gchat-production-alerts
+  type: gchat
+
+card_templates:
+  default: |
+    { "cardsV2": [{ "cardId": "alert-{{ctx.monitor.name}}", "card": {
+      "header": { "title": "{{ctx.trigger.name}}", "subtitle": "Severity {{ctx.trigger.severity}}" },
+      "sections": [
+        { "widgets": [
+          { "decoratedText": { "topLabel": "Monitor", "text": "{{ctx.monitor.name}}" } },
+          { "decoratedText": { "topLabel": "Environment", "text": "{{defaults.env}}" } },
+          { "decoratedText": { "topLabel": "Period", "text": "{{ctx.periodStart}} — {{ctx.periodEnd}}" } },
+          { "decoratedText": { "topLabel": "Hits", "text": "{{ctx.results.0.hits.total.value}}" } }
+        ]},
+        { "widgets": [{ "buttonList": { "buttons": [
+          { "text": "View Dashboard", "onClick": { "openLink": { "url": "{{defaults.dashboard_url}}" }}}
+        ]}}]}
+      ]
+    }}]}
+
+  service_alert: |
+    { "cardsV2": [{ "cardId": "alert-{{ctx.monitor.name}}", "card": {
+      "header": { "title": "{{ctx.trigger.name}}", "subtitle": "{{defaults.service_label}}" },
+      "sections": [
+        { "widgets": [
+          { "decoratedText": { "topLabel": "Monitor", "text": "{{ctx.monitor.name}}" } },
+          { "decoratedText": { "topLabel": "Service", "text": "{{defaults.service_label}}" } },
+          { "decoratedText": { "topLabel": "Environment", "text": "{{defaults.env}}" } },
+          { "decoratedText": { "topLabel": "Period", "text": "{{ctx.periodStart}} — {{ctx.periodEnd}}" } },
+          { "decoratedText": { "topLabel": "Hits", "text": "{{ctx.results.0.hits.total.value}}" } }
+        ]},
+        { "widgets": [{ "buttonList": { "buttons": [
+          { "text": "View Dashboard", "onClick": { "openLink": { "url": "{{defaults.dashboard_url}}" }}}
+        ]}}]}
+      ]
+    }}]}
+
+  health_check: |
+    { "cardsV2": [{ "cardId": "health-{{ctx.monitor.name}}", "card": {
+      "header": { "title": "Hourly Health Check", "subtitle": "{{defaults.env}}", "imageUrl": "https://fonts.gstatic.com/s/i/short-term/release/googlesymbols/monitoring/default/48px.svg", "imageType": "CIRCLE" },
+      "sections": [
+        { "header": "Summary", "widgets": [
+          { "decoratedText": { "topLabel": "Total Logs (1h)", "text": "{{ctx.results.0.hits.total.value}}" } },
+          { "decoratedText": { "topLabel": "Errors (level=ERROR)", "text": "{{ctx.results.0.aggregations.error_count.doc_count}}" } },
+          { "decoratedText": { "topLabel": "503s", "text": "{{ctx.results.0.aggregations.status_503.doc_count}}" } },
+          { "decoratedText": { "topLabel": "Browser Pool Exhausted", "text": "{{ctx.results.0.aggregations.browser_pool.doc_count}}" } },
+          { "decoratedText": { "topLabel": "Worker Shutdowns", "text": "{{ctx.results.0.aggregations.worker_shutdowns.doc_count}}" } }
+        ]},
+        { "widgets": [{ "buttonList": { "buttons": [
+          { "text": "View Dashboard", "onClick": { "openLink": { "url": "{{defaults.dashboard_url}}" }}},
+          { "text": "View in Discover", "onClick": { "openLink": { "url": "{{defaults.discover_url}}" }}}
+        ]}}]}
+      ]
+    }}]}
+
+monitors:
+  # ── Periodic Health Check ────────────────────────────────────────────
+  hourly_health_check:
+    description: "Hourly health status report — always fires, sends a summary card with key metrics"
+    schedule:
+      interval: 1
+      unit: HOURS
+    query:
+      bool:
+        must:
+          - match_all: {}
+        aggs:
+          error_count:
+            filter:
+              term:
+                level.keyword: ERROR
+          status_503:
+            filter:
+              query_string:
+                query: '"status=503" OR "503 Service Unavailable"'
+          browser_pool:
+            filter:
+              query_string:
+                query: '"Browser pool exhausted"'
+          worker_shutdowns:
+            filter:
+              query_string:
+                query: '"Shutting down" OR "Worker exiting" OR "SIGTERM"'
+    trigger:
+      name: hourly-health-report
+      severity: 5
+      condition: "ctx.results[0].hits.total.value >= 0"
+    card_template: health_check
+    throttle:
+      value: 55
+      unit: MINUTES
+
+  # ── Browser Pool / Playwright (inferpds_v5 dominant failure mode) ─────
+  browser_pool_exhausted:
+    description: "Browser pool exhausted — inferpds_v5 can't serve requests (baseline ~570/hr during load)"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"Browser pool exhausted"'
+    trigger:
+      name: browser-pool-exhausted
+      severity: 1
+      condition: "ctx.results[0].hits.total.value > {{thresholds.browser_pool}}"
+    card_template: service_alert
+    throttle:
+      value: 15
+      unit: MINUTES
+
+  playwright_failures:
+    description: "Playwright can't launch browsers — resource exhaustion precursor"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"Failed to launch browser"'
+    trigger:
+      name: playwright-launch-failures
+      severity: 1
+      condition: "ctx.results[0].hits.total.value > {{thresholds.playwright_failures}}"
+    card_template: service_alert
+    throttle:
+      value: 15
+      unit: MINUTES
+
+  # ── HTTP Status Errors ───────────────────────────────────────────────
+  http_503_spike:
+    description: "503 Service Unavailable spike (baseline ~150/5min during load, alert on 3x)"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"status=503" OR "503 Service Unavailable" OR "503 Service Temporarily Unavailable"'
+    trigger:
+      name: http-503-spike
+      severity: 1
+      condition: "ctx.results[0].hits.total.value > {{thresholds.http_503s}}"
+    card_template: default
+    throttle:
+      value: 10
+      unit: MINUTES
+
+  structured_5xx_errors:
+    description: "Structured ERROR-level log entries across all services (catches errors the text patterns miss)"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      bool:
+        must:
+          - term:
+              level.keyword: ERROR
+    trigger:
+      name: high-error-rate
+      severity: 2
+      condition: "ctx.results[0].hits.total.value > {{thresholds.structured_errors}}"
+    card_template: default
+    throttle:
+      value: 10
+      unit: MINUTES
+
+  # ── Service-Specific: deal_structure ─────────────────────────────────
+  unsupported_pds_value:
+    description: "deal_structure receiving unsupported PDS input types"
+    schedule:
+      interval: 10
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"Unsupported PDS value"'
+    trigger:
+      name: unsupported-pds-value
+      severity: 2
+      condition: "ctx.results[0].hits.total.value > {{thresholds.unsupported_pds}}"
+    card_template: service_alert
+    throttle:
+      value: 30
+      unit: MINUTES
+
+  # ── Infrastructure ───────────────────────────────────────────────────
+  connection_refused:
+    description: "Connection refused errors — upstream service unreachable"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"Connection refused" OR "connect ECONNREFUSED"'
+    trigger:
+      name: connection-refused
+      severity: 1
+      condition: "ctx.results[0].hits.total.value > {{thresholds.conn_refused}}"
+    card_template: default
+    throttle:
+      value: 15
+      unit: MINUTES
+
+  worker_shutdown_spike:
+    description: "Worker shutdown spike (baseline ~10/hr normal recycling, alert on burst)"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"Shutting down" OR "Worker exiting" OR "worker timeout" OR "SIGTERM"'
+    trigger:
+      name: worker-shutdown-spike
+      severity: 2
+      condition: "ctx.results[0].hits.total.value > {{thresholds.worker_shutdowns}}"
+    card_template: default
+    throttle:
+      value: 15
+      unit: MINUTES
+
+  oom_killed:
+    description: "Out-of-memory kills — always critical"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"OOMKilled" OR "Out of memory" OR "oom-kill" OR "Cannot allocate memory"'
+    trigger:
+      name: oom-kills
+      severity: 1
+      condition: "ctx.results[0].hits.total.value > {{thresholds.oom_kills}}"
+    card_template: default
+    throttle:
+      value: 10
+      unit: MINUTES
+
+  read_timeout_spike:
+    description: "ReadTimeout errors — upstream services not responding"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"ReadTimeout" OR "ReadError" OR "ConnectTimeout"'
+    trigger:
+      name: read-timeout-spike
+      severity: 2
+      condition: "ctx.results[0].hits.total.value > {{thresholds.read_timeouts}}"
+    card_template: default
+    throttle:
+      value: 15
+      unit: MINUTES
+
+# ── Thresholds (per 5-minute window unless noted) ──────────────────────
+# Tuned based on 24h error analysis on 2026-02-25/26.
+# Normal noise floors observed:
+#   browser_pool: ~50/5min steady, 500+/5min during spikes
+#   503s: ~150/5min during load, near-0 off-peak
+#   structured errors: ~200/5min at peak
+#   worker shutdowns: ~1/5min normal recycling
+thresholds:
+  browser_pool: 100            # 2x normal steady-state for browser pool exhaustion
+  playwright_failures: 50      # any significant Playwright failure burst
+  http_503s: 500               # 3x normal load baseline; avoids alerting on normal traffic
+  structured_errors: 300       # catches broad error spikes across all services
+  unsupported_pds: 20          # 10-min window; baseline ~7/hr so alert on 3x
+  conn_refused: 5              # any connection refused is concerning
+  worker_shutdowns: 10         # 10x normal recycling rate in a 5-min window
+  oom_kills: 1                 # any OOM is always critical
+  read_timeouts: 30            # baseline ~23/hr so alert on burst in 5min
+
+defaults:
+  env: production
+  service_label: "aiaas-inferpds-v5"
+  dashboard_url: "https://microservices-python-do-user-18030911-0.e.db.ondigitalocean.com/app/dashboards?security_tenant=global#/view/python-services-production-health-v2"
+  discover_url: "https://microservices-python-do-user-18030911-0.e.db.ondigitalocean.com/app/discover?security_tenant=global#/?_g=(time:(from:now-1h,to:now))&_a=(query:(language:kuery,query:'level:ERROR'))"

@@ -1,0 +1,98 @@
+name: service-health
+description: Per-service error rate and latency monitors — use with --service to scope to a single service
+
+destination:
+  name: gchat-service-alerts
+  type: gchat
+
+card_templates:
+  service_alert: |
+    { "cardsV2": [{ "cardId": "alert-{{ctx.monitor.name}}", "card": {
+      "header": { "title": "{{ctx.trigger.name}}", "subtitle": "Service: {{defaults.service}}" },
+      "sections": [
+        { "widgets": [
+          { "decoratedText": { "topLabel": "Monitor", "text": "{{ctx.monitor.name}}" } },
+          { "decoratedText": { "topLabel": "Service", "text": "{{defaults.service}}" } },
+          { "decoratedText": { "topLabel": "Environment", "text": "{{defaults.env}}" } },
+          { "decoratedText": { "topLabel": "Period", "text": "{{ctx.periodStart}} — {{ctx.periodEnd}}" } },
+          { "decoratedText": { "topLabel": "Hits", "text": "{{ctx.results.0.hits.total.value}}" } }
+        ]},
+        { "widgets": [{ "buttonList": { "buttons": [
+          { "text": "View Dashboard", "onClick": { "openLink": { "url": "{{defaults.dashboard_url}}" }}}
+        ]}}]}
+      ]
+    }}]}
+
+monitors:
+  service_errors:
+    description: "Service-level 5xx error rate"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      bool:
+        must:
+          - query_string:
+              query: '"500 Internal Server Error" OR "502 Bad Gateway" OR "503 Service" OR "504 Gateway"'
+          - match_phrase:
+              log: "{{defaults.service}}"
+    trigger:
+      name: service-5xx-errors
+      severity: 2
+      condition: "ctx.results[0].hits.total.value > {{thresholds.service_errors}}"
+    card_template: service_alert
+    throttle:
+      value: 10
+      unit: MINUTES
+
+  service_latency:
+    description: "High latency detected for service (slow response times)"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      bool:
+        must:
+          - match_phrase:
+              log: "{{defaults.service}}"
+          - query_string:
+              query: '"correlation middleware" AND "ms"'
+    trigger:
+      name: service-high-latency
+      severity: 2
+      condition: "ctx.results[0].hits.total.value > {{thresholds.latency_requests}}"
+    card_template: service_alert
+    throttle:
+      value: 15
+      unit: MINUTES
+
+  service_4xx_spike:
+    description: "Unusual spike in 4xx client errors for service"
+    schedule:
+      interval: 10
+      unit: MINUTES
+    query:
+      bool:
+        must:
+          - query_string:
+              query: '"400 Bad Request" OR "401 Unauthorized" OR "403 Forbidden" OR "404 Not Found" OR "422 Unprocessable"'
+          - match_phrase:
+              log: "{{defaults.service}}"
+    trigger:
+      name: service-4xx-spike
+      severity: 3
+      condition: "ctx.results[0].hits.total.value > {{thresholds.service_4xx}}"
+    card_template: service_alert
+    throttle:
+      value: 15
+      unit: MINUTES
+
+thresholds:
+  service_errors: 5
+  latency_requests: 20
+  service_4xx: 100
+
+defaults:
+  env: production
+  service: "unknown-service"
+  dashboard_url: "https://opensearch.example.com/app/dashboards?security_tenant=global#/view/service-health"

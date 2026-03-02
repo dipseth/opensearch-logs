@@ -1,0 +1,24 @@
+name: Post-Deploy Validation
+description: Quick health check after a deployment — patterns, errors, and latency in a short window.
+
+defaults:
+  env: production
+  hours: 0.5
+  limit: 10
+
+steps:
+  patterns:
+    type: pattern-count
+    description: Check for known bad patterns
+
+  errors:
+    type: errors
+    description: Error summary
+
+  latency:
+    type: latency
+    description: Latency check
+
+  services:
+    type: services
+    description: Service health overview

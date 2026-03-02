@@ -1,0 +1,45 @@
+name: Error Investigation
+description: Deep dive into error patterns — counts, breakdowns, timeline, and correlation with latency.
+
+defaults:
+  env: production
+  hours: 4
+  limit: 20
+
+steps:
+  pattern_scan:
+    type: pattern-count
+    description: Scan all known incident patterns
+
+  error_breakdown:
+    type: errors
+    description: Full error breakdown by status, service, endpoint
+
+  error_histogram:
+    type: histogram
+    description: Error volume over time
+    depends_on: [error_breakdown]
+    args:
+      level: ERROR
+      interval: 30m
+
+  latency:
+    type: latency
+    description: Check if latency correlates with errors
+
+  error_timeline:
+    type: timeline
+    description: Chronological error events
+    depends_on: [error_breakdown]
+    args:
+      level: ERROR
+      limit: 50
+
+  five_hundred_samples:
+    type: search
+    description: Recent 500 error samples
+    depends_on: [error_breakdown]
+    args:
+      status: "5xx"
+      limit: 15
+    optional: true

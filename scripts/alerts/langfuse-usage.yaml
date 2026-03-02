@@ -1,0 +1,142 @@
+name: langfuse-usage
+description: >
+  LangFuse LLM tracing integration monitors — track validation throughput,
+  API timeouts, config issues, and API key problems.
+
+destination:
+  name: gchat-production-alerts
+  type: gchat
+
+card_templates:
+  langfuse_alert: |
+    { "cardsV2": [{ "cardId": "alert-{{ctx.monitor.name}}", "card": {
+      "header": { "title": "{{ctx.trigger.name}}", "subtitle": "LangFuse Integration" },
+      "sections": [
+        { "widgets": [
+          { "decoratedText": { "topLabel": "Monitor", "text": "{{ctx.monitor.name}}" } },
+          { "decoratedText": { "topLabel": "Component", "text": "LangFuse LLM Tracing" } },
+          { "decoratedText": { "topLabel": "Environment", "text": "{{defaults.env}}" } },
+          { "decoratedText": { "topLabel": "Period", "text": "{{ctx.periodStart}} — {{ctx.periodEnd}}" } },
+          { "decoratedText": { "topLabel": "Hits", "text": "{{ctx.results.0.hits.total.value}}" } }
+        ]},
+        { "widgets": [{ "buttonList": { "buttons": [
+          { "text": "View LangFuse Dashboard", "onClick": { "openLink": { "url": "{{defaults.dashboard_url}}" }}}
+        ]}}]}
+      ]
+    }}]}
+
+  langfuse_health: |
+    { "cardsV2": [{ "cardId": "health-{{ctx.monitor.name}}", "card": {
+      "header": { "title": "LangFuse Health Check", "subtitle": "{{defaults.env}}", "imageUrl": "https://fonts.gstatic.com/s/i/short-term/release/googlesymbols/monitoring/default/48px.svg", "imageType": "CIRCLE" },
+      "sections": [
+        { "header": "LangFuse Summary (1h)", "widgets": [
+          { "decoratedText": { "topLabel": "Total LangFuse Events", "text": "{{ctx.results.0.hits.total.value}}" } },
+          { "decoratedText": { "topLabel": "Validations", "text": "{{ctx.results.0.aggregations.validations.doc_count}}" } },
+          { "decoratedText": { "topLabel": "ReadTimeouts (llm-langfuse)", "text": "{{ctx.results.0.aggregations.timeouts.doc_count}}" } },
+          { "decoratedText": { "topLabel": "API Key Missing", "text": "{{ctx.results.0.aggregations.apikey_missing.doc_count}}" } },
+          { "decoratedText": { "topLabel": "Config Loads", "text": "{{ctx.results.0.aggregations.config_loads.doc_count}}" } }
+        ]},
+        { "widgets": [{ "buttonList": { "buttons": [
+          { "text": "View LangFuse Dashboard", "onClick": { "openLink": { "url": "{{defaults.dashboard_url}}" }}}
+        ]}}]}
+      ]
+    }}]}
+
+monitors:
+  # ── Periodic Health Check ────────────────────────────────────────────
+  langfuse_health_check:
+    description: "Hourly LangFuse health summary with key metrics"
+    schedule:
+      interval: 1
+      unit: HOURS
+    query:
+      bool:
+        must:
+          - query_string:
+              query: '"langfuse" OR "Langfuse"'
+        aggs:
+          validations:
+            filter:
+              query_string:
+                query: '"Validating" AND "matches" AND "Langfuse"'
+          timeouts:
+            filter:
+              query_string:
+                query: '"llm-langfuse" AND "ReadTimeout"'
+          apikey_missing:
+            filter:
+              query_string:
+                query: '"ENCORE_G_API_KEY: None" AND "langfuse"'
+          config_loads:
+            filter:
+              query_string:
+                query: '"langfuse-config"'
+    trigger:
+      name: langfuse-hourly-health
+      severity: 5
+      condition: "ctx.results[0].hits.total.value >= 0"
+    card_template: langfuse_health
+    throttle:
+      value: 55
+      unit: MINUTES
+
+  # ── Error Monitors ──────────────────────────────────────────────────
+  langfuse_timeout_spike:
+    description: "ReadTimeout spike on llm-langfuse endpoint — AI Gateway may be degraded"
+    schedule:
+      interval: 5
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"llm-langfuse" AND "ReadTimeout"'
+    trigger:
+      name: langfuse-timeout-spike
+      severity: 2
+      condition: "ctx.results[0].hits.total.value > {{thresholds.timeouts}}"
+    card_template: langfuse_alert
+    throttle:
+      value: 15
+      unit: MINUTES
+
+  langfuse_apikey_missing:
+    description: "LangFuse detecting missing ENCORE_G_API_KEY — tracing will fail"
+    schedule:
+      interval: 10
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"ENCORE_G_API_KEY: None" AND "langfuse"'
+    trigger:
+      name: langfuse-apikey-missing
+      severity: 1
+      condition: "ctx.results[0].hits.total.value > {{thresholds.apikey_missing}}"
+    card_template: langfuse_alert
+    throttle:
+      value: 30
+      unit: MINUTES
+
+  langfuse_no_activity:
+    description: "No LangFuse activity detected — tracing may be down"
+    schedule:
+      interval: 30
+      unit: MINUTES
+    query:
+      query_string:
+        query: '"langfuse" OR "Langfuse"'
+    trigger:
+      name: langfuse-no-activity
+      severity: 2
+      condition: "ctx.results[0].hits.total.value < {{thresholds.min_activity}}"
+    card_template: langfuse_alert
+    throttle:
+      value: 30
+      unit: MINUTES
+
+thresholds:
+  timeouts: 10           # >10 ReadTimeouts in 5min is a spike
+  apikey_missing: 5      # any significant API key issue burst in 10min
+  min_activity: 5        # fewer than 5 LangFuse events in 30min = dead
+
+defaults:
+  env: production
+  dashboard_url: "https://microservices-python-do-user-18030911-0.e.db.ondigitalocean.com/app/dashboards?security_tenant=global#/view/langfuse-usage-dashboard"

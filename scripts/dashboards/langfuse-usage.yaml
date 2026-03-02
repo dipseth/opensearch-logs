@@ -1,0 +1,57 @@
+name: langfuse-usage
+title: LangFuse Usage Dashboard
+description: LangFuse LLM tracing integration monitoring across Python microservices
+time_from: now-24h
+refresh_interval: 60000
+
+header: |
+  ## LangFuse Usage Dashboard
+  Tracking LangFuse LLM tracing integration across Python microservices.
+  Endpoint: `https://api.enc.groupon.com/ai-gateway/llm-langfuse`
+
+metrics:
+  - title: Total Activity
+    query: '"langfuse" OR "Langfuse"'
+    label: Total Events
+
+  - title: Validations
+    query: '"Validating" AND "matches" AND "Langfuse"'
+    label: Validations
+
+  - title: Tracing Inits
+    query: '"langfuse" AND ("tracing enabled" OR "integration enabled")'
+    label: Inits
+
+  - title: Config Loads
+    query: '"langfuse-config"'
+    label: Config Loads
+
+  - title: Timeouts
+    query: '"llm-langfuse" AND "ReadTimeout"'
+    label: Timeouts
+
+  - title: API Key Missing
+    query: '"ENCORE_G_API_KEY: None" AND "langfuse"'
+    label: API Key None
+
+charts:
+  - title: LangFuse Activity Over Time
+    width: half
+    series:
+      All LangFuse: '"langfuse" OR "Langfuse"'
+      Validations: '"Validating" AND "matches" AND "Langfuse"'
+      Config Loads: '"langfuse-config"'
+
+  - title: LangFuse Errors & Issues
+    width: half
+    series:
+      ReadTimeout (llm-langfuse): '"llm-langfuse" AND "ReadTimeout"'
+      API Key Missing: '"ENCORE_G_API_KEY: None" AND "langfuse"'
+      Failed/Error: '"langfuse" AND ("failed" OR "error" OR "exception")'
+
+  - title: LangFuse by Service
+    width: full
+    series:
+      inferpds_v5: '"langfuse" AND service.keyword:"aiaas-inferpds-v5"'
+      deal_structure: '"langfuse" AND service.keyword:"aiaas-deal-structure"'
+      deal_content: '"langfuse" AND service.keyword:"aiaas-deal-content"'
